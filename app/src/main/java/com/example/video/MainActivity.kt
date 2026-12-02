@@ -59,6 +59,13 @@ val DarkTrack = Color(0xFF222222)
 val RedAccent = Color(0xFFE50914)
 val RedDark = Color(0xFF7A050B)
 
+data class VideoClip(
+    val id: Int,
+    val name: String,
+    val startMs: Long,
+    val endMs: Long
+)
+
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -255,7 +262,11 @@ fun EditorScreen(videoUri: Uri, onBackClick: () -> Unit) {
     var blurRadius by remember { mutableFloatStateOf(0f) }
     var audioFileName by remember { mutableStateOf<String?>(null) }
     var captionText by remember { mutableStateOf("") }
+    var captionMode by remember { mutableStateOf("phrase") } // "word", "phrase", "sentence", "full"
+    var captionFontSize by remember { mutableFloatStateOf(18f) }
     var isListening by remember { mutableStateOf(false) }
+    var isLooping by remember { mutableStateOf(false) }
+
     val exoPlayer = remember {
         ExoPlayer.Builder(context).build().apply {
             setMediaItem(MediaItem.fromUri(videoUri))
@@ -265,6 +276,105 @@ fun EditorScreen(videoUri: Uri, onBackClick: () -> Unit) {
     }
     val bgMusicPlayer = remember { MediaPlayer() }
     val speechRecognizer = remember { SpeechRecognizer.createSpeechRecognizer(context) }
+
+    var videoClips by remember {
+        mutableStateOf(listOf(VideoClip(1, "Klip 1", 0L, 1000L)))
+    }
+    var selectedClipId by remember { mutableIntStateOf(1) }
+    val timelineScrollState = rememberScrollState()
+
+    // Update rentang klip pertama saat durasi video terdeteksi
+    LaunchedEffect(durationMs) {
+        if (durationMs > 1000L && videoClips.size == 1 && videoClips[0].endMs == 1000L) {
+            videoClips = listOf(VideoClip(1, "Klip 1", 0L, durationMs))
+        }
+    }
+
+    // Geser Timeline -> Mengubah Posisi Frame Video (Seek Player)
+    LaunchedEffect(timelineScrollState.isScrollInProgress) {
+        if (timelineScrollState.isScrollInProgress && durationMs > 0) {
+            val maxScroll = timelineScrollState.maxValue.toFloat().coerceAtLeast(1f)
+            val scrollFraction = (timelineScrollState.value / maxScroll).coerceIn(0f, 1f)
+            val targetSeek = (scrollFraction * durationMs).toLong()
+            exoPlayer.seekTo(targetSeek)
+        }
+    }
+
+    // Auto-scroll timeline mengikuti posisi playhead saat video diputar
+    LaunchedEffect(currentPosMs) {
+        if (!timelineScrollState.isScrollInProgress && durationMs > 0) {
+            val maxScroll = timelineScrollState.maxValue
+            if (maxScroll > 0) {
+                val scrollPos = ((currentPosMs.toFloat() / durationMs.toFloat()) * maxScroll).toInt()
+                timelineScrollState.scrollTo(scrollPos)
+            }
+        }
+    }
+
+    // Fungsi Potong / Split Klip Video di posisi Playhead
+    val splitCurrentClip = {
+        val splitPoint = currentPosMs
+        val targetIndex = videoClips.indexOfFirst { splitPoint in it.startMs..it.endMs }
+        if (targetIndex != -1) {
+            val clipToSplit = videoClips[targetIndex]
+            if (splitPoint > clipToSplit.startMs + 300L && splitPoint < clipToSplit.endMs - 300L) {
+                val clip1 = clipToSplit.copy(endMs = splitPoint)
+                val clip2 = VideoClip(
+                    id = (videoClips.maxOfOrNull { it.id } ?: 0) + 1,
+                    name = "Klip ${videoClips.size + 1}",
+                    startMs = splitPoint,
+                    endMs = clipToSplit.endMs
+                )
+                val updated = videoClips.toMutableList()
+                updated[targetIndex] = clip1
+                updated.add(targetIndex + 1, clip2)
+                videoClips = updated
+                selectedClipId = clip2.id
+                Toast.makeText(context, "Video dipotong di ${formatTime(splitPoint)}", Toast.LENGTH_SHORT).show()
+            } else {
+                Toast.makeText(context, "Geser playhead ke posisi tengah klip untuk memotong", Toast.LENGTH_SHORT).show()
+            }
+        } else {
+            Toast.makeText(context, "Playhead di luar klip video", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    // Fungsi Hapus Klip yang sedang dipilih
+    val deleteSelectedClip = {
+        if (videoClips.size > 1) {
+            val updated = videoClips.filter { it.id != selectedClipId }
+            videoClips = updated
+            selectedClipId = updated.first().id
+            Toast.makeText(context, "Klip video dihapus", Toast.LENGTH_SHORT).show()
+        } else {
+            Toast.makeText(context, "Minimal 1 klip video harus tersisa", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    val words = remember(captionText) {
+        captionText.trim().split("\\s+".toRegex()).filter { it.isNotBlank() }
+    }
+
+    val currentDisplayedCaption = remember(captionText, currentPosMs, captionMode, isPlaying) {
+        if (words.isEmpty()) ""
+        else when (captionMode) {
+            "word" -> {
+                val index = if (isPlaying) ((currentPosMs / 400) % words.size).toInt() else 0
+                words.getOrElse(index) { words.first() }
+            }
+            "phrase" -> {
+                val chunked = words.chunked(3).map { it.joinToString(" ") }
+                val index = if (isPlaying) ((currentPosMs / 1200) % chunked.size).toInt() else 0
+                chunked.getOrElse(index) { chunked.first() }
+            }
+            "sentence" -> {
+                val chunked = words.chunked(5).map { it.joinToString(" ") }
+                val index = if (isPlaying) ((currentPosMs / 2000) % chunked.size).toInt() else 0
+                chunked.getOrElse(index) { chunked.first() }
+            }
+            else -> captionText
+        }
+    }
 // Update waktu berjalan setiap 200ms
     LaunchedEffect(exoPlayer) {
         while (true) {
@@ -382,18 +492,24 @@ fun EditorScreen(videoUri: Uri, onBackClick: () -> Unit) {
                 drawLine(gridColor, Offset(0f, thirdH * 2), Offset(size.width, thirdH * 2), 1f)
             }
 // Teks Auto Caption di atas video
-            if (captionText.isNotEmpty()) {
-                Text(
-                    text = captionText,
-                    color = Color.White,
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.Bold,
+            if (currentDisplayedCaption.isNotEmpty()) {
+                Box(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
-                        .padding(bottom = 24.dp, start = 16.dp, end = 16.dp)
-                        .background(Color(0xCC000000), RoundedCornerShape(6.dp))
-                        .padding(horizontal = 12.dp, vertical = 6.dp)
-                )
+                        .padding(bottom = 32.dp, start = 16.dp, end = 16.dp)
+                        .background(Color(0xDD000000), RoundedCornerShape(8.dp))
+                        .border(1.dp, RedAccent.copy(alpha = 0.8f), RoundedCornerShape(8.dp))
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = currentDisplayedCaption.uppercase(),
+                        color = Color.Yellow,
+                        fontSize = if (captionMode == "word") 22.sp else 16.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        letterSpacing = 1.sp
+                    )
+                }
             }
         }
 // --- BAR KONTROL PLAYBACK (Waktu | Play/Pause | Mute Video) ---
@@ -444,29 +560,83 @@ fun EditorScreen(videoUri: Uri, onBackClick: () -> Unit) {
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .horizontalScroll(rememberScrollState())
+                    .horizontalScroll(timelineScrollState)
                     .padding(horizontal = 160.dp), // Ruang agar playhead berada di tengah
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-// Track 1: Klip Video Utama
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        modifier = Modifier
-                            .width(260.dp)
-                            .height(42.dp)
-                            .background(DarkTrack, RoundedCornerShape(6.dp))
-                            .border(1.5.dp, RedAccent, RoundedCornerShape(6.dp))
-                            .padding(horizontal = 10.dp),
-                        contentAlignment = Alignment.CenterStart
-                    ) {
-                        Text("Video Track Utama", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+// Track 1: Klip Video Utama (Dapat Digeser & Dipotong)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    videoClips.forEachIndexed { index, clip ->
+                        val isSelected = selectedClipId == clip.id
+                        val clipDuration = (clip.endMs - clip.startMs).coerceAtLeast(500L)
+                        val clipWidthDp = (clipDuration / 80).toInt().dp.coerceIn(90.dp, 350.dp)
+
+                        Box(
+                            modifier = Modifier
+                                .width(clipWidthDp)
+                                .height(44.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(if (isSelected) Color(0xFF500F14) else DarkTrack)
+                                .border(
+                                    width = if (isSelected) 2.dp else 1.dp,
+                                    color = if (isSelected) RedAccent else Color(0xFF333333),
+                                    shape = RoundedCornerShape(6.dp)
+                                )
+                                .clickable {
+                                    selectedClipId = clip.id
+                                    exoPlayer.seekTo(clip.startMs)
+                                }
+                                .padding(horizontal = 8.dp),
+                            contentAlignment = Alignment.CenterStart
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column {
+                                    Text(
+                                        text = clip.name,
+                                        color = Color.White,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = "${formatTime(clip.startMs)} - ${formatTime(clip.endMs)}",
+                                        color = Color.LightGray,
+                                        fontSize = 9.sp
+                                    )
+                                }
+                                Icon(
+                                    imageVector = Icons.Default.ContentCut,
+                                    contentDescription = null,
+                                    tint = if (isSelected) RedAccent else Color.Gray,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
+                        }
+
+                        if (index < videoClips.size - 1) {
+                            Box(
+                                modifier = Modifier
+                                    .width(2.dp)
+                                    .height(30.dp)
+                                    .background(RedAccent)
+                            )
+                        }
                     }
-                    Spacer(modifier = Modifier.width(6.dp))
-// Tombol "+" di ujung track video seperti CapCut
+
+                    // Tombol "+" di ujung track video seperti CapCut
                     Box(
                         modifier = Modifier
                             .size(32.dp)
-                            .background(RedAccent, RoundedCornerShape(6.dp)),
+                            .background(RedAccent, RoundedCornerShape(6.dp))
+                            .clickable {
+                                Toast.makeText(context, "Tambah Klip Video", Toast.LENGTH_SHORT).show()
+                            },
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(Icons.Default.Add, contentDescription = "Add Clip", tint = Color.White, modifier = Modifier.size(18.dp))
@@ -498,8 +668,14 @@ fun EditorScreen(videoUri: Uri, onBackClick: () -> Unit) {
                         .padding(horizontal = 10.dp),
                     contentAlignment = Alignment.CenterStart
                 ) {
+                    val modeLabel = when(captionMode) {
+                        "word" -> "[1 Kata]"
+                        "phrase" -> "[Frasa]"
+                        "sentence" -> "[Kalimat]"
+                        else -> "[Semua]"
+                    }
                     Text(
-                        text = if (captionText.isNotEmpty()) "T: $captionText" else "+ Auto Caption / Teks",
+                        text = if (captionText.isNotEmpty()) "T $modeLabel: $currentDisplayedCaption" else "+ Auto Caption / Teks",
                         color = if (captionText.isNotEmpty()) Color.White else Color.Gray,
                         fontSize = 11.sp,
                         maxLines = 1
@@ -559,43 +735,76 @@ fun EditorScreen(videoUri: Uri, onBackClick: () -> Unit) {
                         )
                     }
                     "caption" -> {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Button(
-                                onClick = {
-                                    if (!isListening) {
-                                        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                                            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                                            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "id-ID")
-                                            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-                                        }
-                                        isListening = true
-                                        speechRecognizer.startListening(intent)
-                                    } else {
-                                        isListening = false
-                                        speechRecognizer.stopListening()
-                                    }
-                                },
-                                colors = ButtonDefaults.buttonColors(containerColor = RedAccent)
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            // Pilihan Mode Tampilan Caption (Per Kata, Per Frasa, Per Kalimat, Semua)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text(if (isListening) "Stop" else "Rekam Suara", color = Color.White, fontSize = 12.sp)
+                                Text("Mode:", color = Color.Gray, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                CaptionModeChip(
+                                    label = "Per Kata",
+                                    isSelected = captionMode == "word",
+                                    onClick = { captionMode = "word" }
+                                )
+                                CaptionModeChip(
+                                    label = "Per Frasa (2-3 Kata)",
+                                    isSelected = captionMode == "phrase",
+                                    onClick = { captionMode = "phrase" }
+                                )
+                                CaptionModeChip(
+                                    label = "Per Kalimat",
+                                    isSelected = captionMode == "sentence",
+                                    onClick = { captionMode = "sentence" }
+                                )
+                                CaptionModeChip(
+                                    label = "Semua Teks",
+                                    isSelected = captionMode == "full",
+                                    onClick = { captionMode = "full" }
+                                )
                             }
-                            OutlinedTextField(
-                                value = captionText,
-                                onValueChange = { captionText = it },
-                                placeholder = { Text("Edit teks...", color = Color.Gray, fontSize = 12.sp) },
-                                colors = OutlinedTextFieldDefaults.colors(
-                                    focusedTextColor = Color.White,
-                                    unfocusedTextColor = Color.White,
-                                    focusedBorderColor = RedAccent,
-                                    unfocusedBorderColor = Color.DarkGray
-                                ),
-                                modifier = Modifier.weight(1f).height(50.dp),
-                                singleLine = true
-                            )
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Button(
+                                    onClick = {
+                                        if (!isListening) {
+                                            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                                                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                                                putExtra(RecognizerIntent.EXTRA_LANGUAGE, "id-ID")
+                                                putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                                            }
+                                            isListening = true
+                                            speechRecognizer.startListening(intent)
+                                        } else {
+                                            isListening = false
+                                            speechRecognizer.stopListening()
+                                        }
+                                    },
+                                    colors = ButtonDefaults.buttonColors(containerColor = if (isListening) Color.Red else RedAccent)
+                                ) {
+                                    Text(if (isListening) "Stop" else "Rekam Suara", color = Color.White, fontSize = 12.sp)
+                                }
+                                OutlinedTextField(
+                                    value = captionText,
+                                    onValueChange = { captionText = it },
+                                    placeholder = { Text("Edit teks...", color = Color.Gray, fontSize = 12.sp) },
+                                    colors = OutlinedTextFieldDefaults.colors(
+                                        focusedTextColor = Color.White,
+                                        unfocusedTextColor = Color.White,
+                                        focusedBorderColor = RedAccent,
+                                        unfocusedBorderColor = Color.DarkGray
+                                    ),
+                                    modifier = Modifier.weight(1f).height(50.dp),
+                                    singleLine = true
+                                )
+                            }
                         }
                     }
                 }
@@ -609,6 +818,18 @@ fun EditorScreen(videoUri: Uri, onBackClick: () -> Unit) {
                 .padding(vertical = 10.dp),
             horizontalArrangement = Arrangement.SpaceEvenly
         ) {
+            BottomToolButton(
+                icon = Icons.Default.ContentCut,
+                label = "Bagi / Cut",
+                isActive = false,
+                onClick = { splitCurrentClip() }
+            )
+            BottomToolButton(
+                icon = Icons.Default.Delete,
+                label = "Hapus Klip",
+                isActive = false,
+                onClick = { deleteSelectedClip() }
+            )
             BottomToolButton(
                 icon = Icons.Default.MusicNote,
                 label = "Audio",
@@ -651,6 +872,26 @@ fun BottomToolButton(icon: ImageVector, label: String, isActive: Boolean, onClic
             color = if (isActive) RedAccent else Color.LightGray,
             fontSize = 11.sp,
             fontWeight = if (isActive) FontWeight.Bold else FontWeight.Normal
+        )
+    }
+}
+
+@Composable
+fun CaptionModeChip(label: String, isSelected: Boolean, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(16.dp))
+            .background(if (isSelected) RedAccent else DarkTrack)
+            .border(1.dp, if (isSelected) RedAccent else Color.Gray.copy(alpha = 0.4f), RoundedCornerShape(16.dp))
+            .clickable { onClick() }
+            .padding(horizontal = 10.dp, vertical = 4.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            color = if (isSelected) Color.White else Color.LightGray,
+            fontSize = 11.sp,
+            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
         )
     }
 }
