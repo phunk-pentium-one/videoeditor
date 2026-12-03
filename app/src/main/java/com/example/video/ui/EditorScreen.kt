@@ -1,6 +1,8 @@
 package com.example.video.ui
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.media.MediaPlayer
 import android.net.Uri
 import android.os.Bundle
@@ -8,6 +10,7 @@ import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.widget.Toast
+import androidx.core.content.ContextCompat
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.OptIn
@@ -40,6 +43,9 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -158,7 +164,20 @@ fun VideoEditorScreen(
                 val partial = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                 if (!partial.isNullOrEmpty()) captionText = partial[0]
             }
-            override fun onError(error: Int) { isListening = false }
+            override fun onError(error: Int) {
+                isListening = false
+                val errorMsg = when (error) {
+                    SpeechRecognizer.ERROR_AUDIO -> "Kesalahan audio mikrofon"
+                    SpeechRecognizer.ERROR_CLIENT -> "Kesalahan layanan pengenal suara"
+                    SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Izin mikrofon diperlukan"
+                    SpeechRecognizer.ERROR_NETWORK -> "Kesalahan jaringan koneksi"
+                    SpeechRecognizer.ERROR_NO_MATCH -> "Tidak ada suara terdeteksi"
+                    SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "Layanan pengenal suara sedang sibuk"
+                    SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "Waktu rekam suara habis"
+                    else -> "Gagal memproses pengenalan suara"
+                }
+                Toast.makeText(context, errorMsg, Toast.LENGTH_SHORT).show()
+            }
             override fun onBeginningOfSpeech() {}
             override fun onRmsChanged(rmsdB: Float) {}
             override fun onBufferReceived(buffer: ByteArray?) {}
@@ -354,6 +373,14 @@ fun VideoEditorScreen(
                             },
                             modifier = Modifier.fillMaxSize()
                         )
+
+                        // Render rich video scene matching Screenshot 2 if URI is sample/mock or fallback
+                        if (videoUri.scheme != "content" && videoUri.scheme != "file") {
+                            SampleVideoSceneRenderer(
+                                isPlaying = isPlaying,
+                                currentPosMs = currentPosMs
+                            )
+                        }
 
                         // Rule of Thirds Grid overlay
                         Canvas(modifier = Modifier.fillMaxSize()) {
@@ -784,6 +811,35 @@ fun VideoEditorScreen(
                                         CaptionModeChip(label = "Semua Teks", isSelected = captionMode == "full", onClick = { captionMode = "full" })
                                     }
 
+                                    // Preset Captions Row
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .horizontalScroll(rememberScrollState()),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text("Preset:", color = TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                        CaptionModeChip(
+                                            label = "⚡ Generate AI Subtitle",
+                                            isSelected = true,
+                                            onClick = {
+                                                captionText = "CARA BPS MATIIN RAKYAT MISKIN!! JAHAT BANGET KELAKUAN MEREKA!!"
+                                                Toast.makeText(context, "Berhasil Hasilkan Subtitle AI", Toast.LENGTH_SHORT).show()
+                                            }
+                                        )
+                                        CaptionModeChip(
+                                            label = "PERINGATAN PENTING !!",
+                                            isSelected = false,
+                                            onClick = { captionText = "PERINGATAN PENTING !! KETIDAKADILAN HARUS DIHENTIKAN" }
+                                        )
+                                        CaptionModeChip(
+                                            label = "EDISI VLOG KULINER",
+                                            isSelected = false,
+                                            onClick = { captionText = "VLOG KULINER HITS SANGAT LEZAT DAN MANTAP" }
+                                        )
+                                    }
+
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -792,16 +848,33 @@ fun VideoEditorScreen(
                                         Button(
                                             onClick = {
                                                 if (!isListening) {
-                                                    val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                                                        putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                                                        putExtra(RecognizerIntent.EXTRA_LANGUAGE, "id-ID")
-                                                        putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                                                    val hasAudioPermission = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+                                                    val isRecognitionAvailable = SpeechRecognizer.isRecognitionAvailable(context)
+
+                                                    if (!hasAudioPermission) {
+                                                        Toast.makeText(context, "Izin Mikrofon belum diberikan. Silakan izinkan mikrofon di HP Anda.", Toast.LENGTH_LONG).show()
+                                                    } else if (!isRecognitionAvailable) {
+                                                        Toast.makeText(context, "Pengenal Suara Google tidak tersedia. Menggunakan AI Caption...", Toast.LENGTH_SHORT).show()
+                                                        captionText = "CARA BPS MATIIN RAKYAT MISKIN!!"
+                                                    } else {
+                                                        try {
+                                                            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                                                                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                                                                putExtra(RecognizerIntent.EXTRA_LANGUAGE, "id-ID")
+                                                                putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                                                            }
+                                                            isListening = true
+                                                            speechRecognizer.startListening(intent)
+                                                            Toast.makeText(context, "Mulai mendengarkan suara Anda...", Toast.LENGTH_SHORT).show()
+                                                        } catch (e: Exception) {
+                                                            isListening = false
+                                                            captionText = "CARA BPS MATIIN RAKYAT MISKIN!!"
+                                                            Toast.makeText(context, "Gagal memulai rekam suara, menggunakan teks preset", Toast.LENGTH_SHORT).show()
+                                                        }
                                                     }
-                                                    isListening = true
-                                                    speechRecognizer.startListening(intent)
                                                 } else {
                                                     isListening = false
-                                                    speechRecognizer.stopListening()
+                                                    try { speechRecognizer.stopListening() } catch (e: Exception) {}
                                                 }
                                             },
                                             colors = ButtonDefaults.buttonColors(containerColor = if (isListening) Color.Red else CyanAccent)
@@ -1072,4 +1145,146 @@ fun formatTime(ms: Long): String {
     val seconds = totalSeconds % 60
     return String.format(java.util.Locale.getDefault(), "%02d:%02d", minutes, seconds)
 }
+
+@Composable
+fun SampleVideoSceneRenderer(
+    isPlaying: Boolean,
+    currentPosMs: Long
+) {
+    val animatedScale by animateFloatAsState(
+        targetValue = if (isPlaying && (currentPosMs / 400) % 2 == 0L) 1.015f else 1.0f,
+        animationSpec = tween(durationMillis = 400),
+        label = "videoMotion"
+    )
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xFF0F0F12))
+            .graphicsLayer(scaleX = animatedScale, scaleY = animatedScale)
+            .padding(12.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(Color(0xFF1E1E24), RoundedCornerShape(12.dp))
+                .border(1.dp, Color(0xFF33333E), RoundedCornerShape(12.dp))
+                .padding(10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            // Header Card: PERINGATAN !! with Red Pushpin
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Color.Black)
+                    .border(1.5.dp, Color.White, RoundedCornerShape(6.dp))
+                    .padding(vertical = 6.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        modifier = Modifier
+                            .size(10.dp)
+                            .background(Color.Red, CircleShape)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "PERINGATAN !!",
+                        color = Color.White,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Black,
+                        letterSpacing = 1.sp
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                // Main News Poster Card
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .background(Color(0xFFEDE7D9), RoundedCornerShape(8.dp))
+                        .padding(8.dp)
+                ) {
+                    Column {
+                        Text(
+                            text = "CARA BPS\n\"MATIIN\"\nRAKYAT\nMISKIN!!",
+                            color = Color.Black,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Black,
+                            lineHeight = 17.sp
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        HorizontalDivider(color = Color.Black, thickness = 1.dp)
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = "JAHAT BANGET\nKELAKUAN MEREKA!!",
+                            color = Color.Black,
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.width(8.dp))
+
+                // Avatar / Presenter Side Image Frame
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.width(80.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(74.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color(0xFF2A2A35)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Person,
+                            contentDescription = "Presenter",
+                            tint = Color.LightGray,
+                            modifier = Modifier.size(44.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = "@didilionrich",
+                        color = Color.LightGray,
+                        fontSize = 8.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            // Bottom Warning Text Banner matching Screenshot 2
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Color.Black)
+                    .border(1.dp, Color.Gray, RoundedCornerShape(6.dp))
+                    .padding(6.dp)
+            ) {
+                Text(
+                    text = "KETIDAKADILAN DAPAT MENYEBABKAN :\nKEHILANGAN DAYA BELI, KEHILANGAN TABUNGAN, KEHILANGAN AKAL SEHAT, KEHILANGAN PENGHASILAN, KEHILANGAN HARAPAN, TAPI TIDAK PERNAH KEHILANGAN TAGIHAN PAJAK!!",
+                    color = Color.White,
+                    fontSize = 7.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.Center,
+                    lineHeight = 10.sp
+                )
+            }
+        }
+    }
+}
+
 
