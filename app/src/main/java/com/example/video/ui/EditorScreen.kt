@@ -422,41 +422,71 @@ fun VideoEditorScreen(
                                     .padding(horizontal = 14.dp, vertical = 8.dp),
                                 contentAlignment = Alignment.Center
                             ) {
-                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Box {
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        modifier = Modifier.padding(top = if (isCaptionSelected) 4.dp else 0.dp)
+                                    ) {
+                                        if (isCaptionSelected) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                                modifier = Modifier.padding(bottom = 4.dp, end = 20.dp)
+                                            ) {
+                                                Icon(
+                                                    Icons.Default.OpenWith,
+                                                    contentDescription = "Pindah",
+                                                    tint = CyanAccent,
+                                                    modifier = Modifier.size(14.dp)
+                                                )
+                                                Text(
+                                                    text = "Hold & Geser | Jepit Zoom",
+                                                    color = CyanAccent,
+                                                    fontSize = 10.sp,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                                Icon(
+                                                    Icons.Default.ZoomIn,
+                                                    contentDescription = "Zoom",
+                                                    tint = CyanAccent,
+                                                    modifier = Modifier.size(14.dp)
+                                                )
+                                            }
+                                        }
+
+                                        Text(
+                                            text = currentDisplayedCaption.uppercase(),
+                                            color = Color.Yellow,
+                                            fontSize = if (captionMode == "word") 22.sp else 16.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            letterSpacing = 1.sp
+                                        )
+                                    }
+
+                                    // Top-Right Corner Close/Delete Button when selected
                                     if (isCaptionSelected) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                            modifier = Modifier.padding(bottom = 4.dp)
+                                        Box(
+                                            modifier = Modifier
+                                                .align(Alignment.TopEnd)
+                                                .offset(x = 10.dp, y = (-10).dp)
+                                                .size(22.dp)
+                                                .clip(CircleShape)
+                                                .background(Color(0xFFE50914))
+                                                .clickable {
+                                                    captionText = ""
+                                                    isCaptionSelected = false
+                                                    Toast.makeText(context, "Auto Caption dihapus", Toast.LENGTH_SHORT).show()
+                                                },
+                                            contentAlignment = Alignment.Center
                                         ) {
                                             Icon(
-                                                Icons.Default.OpenWith,
-                                                contentDescription = "Pindah",
-                                                tint = CyanAccent,
-                                                modifier = Modifier.size(14.dp)
-                                            )
-                                            Text(
-                                                text = "Hold & Geser | Jepit Zoom",
-                                                color = CyanAccent,
-                                                fontSize = 10.sp,
-                                                fontWeight = FontWeight.Bold
-                                            )
-                                            Icon(
-                                                Icons.Default.ZoomIn,
-                                                contentDescription = "Zoom",
-                                                tint = CyanAccent,
+                                                Icons.Default.Close,
+                                                contentDescription = "Hapus Caption",
+                                                tint = Color.White,
                                                 modifier = Modifier.size(14.dp)
                                             )
                                         }
                                     }
-
-                                    Text(
-                                        text = currentDisplayedCaption.uppercase(),
-                                        color = Color.Yellow,
-                                        fontSize = if (captionMode == "word") 22.sp else 16.sp,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        letterSpacing = 1.sp
-                                    )
                                 }
                             }
                         }
@@ -794,30 +824,59 @@ fun VideoEditorScreen(
                                         )
                                     }
 
-                                    // Zoom Scale & Reset Position Controls
+                                    // Zoom Scale, Reset Position & Hapus Caption Controls
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Text(
-                                            text = "Ukuran Zoom Teks (${(captionScale * 100).toInt()}%)",
+                                            text = "Ukuran Zoom (${(captionScale * 100).toInt()}%)",
                                             color = TextPrimary,
                                             fontSize = 12.sp,
                                             fontWeight = FontWeight.Bold
                                         )
-                                        Text(
-                                            text = "Reset Posisi Teks",
-                                            color = CyanAccent,
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            modifier = Modifier.clickable {
-                                                captionScale = 1.0f
-                                                captionOffsetX = 0f
-                                                captionOffsetY = 0f
-                                                Toast.makeText(context, "Posisi & ukuran teks di-reset", Toast.LENGTH_SHORT).show()
+
+                                        Row(
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = "Reset Posisi",
+                                                color = CyanAccent,
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                modifier = Modifier.clickable {
+                                                    captionScale = 1.0f
+                                                    captionOffsetX = 0f
+                                                    captionOffsetY = 0f
+                                                    Toast.makeText(context, "Posisi & ukuran teks di-reset", Toast.LENGTH_SHORT).show()
+                                                }
+                                            )
+
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                modifier = Modifier.clickable {
+                                                    captionText = ""
+                                                    isCaptionSelected = false
+                                                    Toast.makeText(context, "Auto Caption dihapus", Toast.LENGTH_SHORT).show()
+                                                }
+                                            ) {
+                                                Icon(
+                                                    Icons.Default.Delete,
+                                                    contentDescription = "Hapus Caption",
+                                                    tint = Color(0xFFE50914),
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                                Spacer(modifier = Modifier.width(4.dp))
+                                                Text(
+                                                    text = "Hapus",
+                                                    color = Color(0xFFE50914),
+                                                    fontSize = 12.sp,
+                                                    fontWeight = FontWeight.Bold
+                                                )
                                             }
-                                        )
+                                        }
                                     }
 
                                     Slider(
