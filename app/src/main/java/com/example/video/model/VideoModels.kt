@@ -11,6 +11,13 @@ data class VideoClip(
     val endMs: Long = 1000L
 )
 
+data class CaptionSegment(
+    val id: String,
+    val text: String,
+    val startMs: Long,
+    val endMs: Long
+)
+
 data class MediaItemData(
     val id: String,
     val uri: Uri,

@@ -88,6 +88,8 @@ fun VideoEditorScreen(
     var captionText by remember { mutableStateOf("") }
     var captionMode by remember { mutableStateOf("phrase") } // "word", "phrase", "sentence", "full"
     var captionTextColor by remember { mutableStateOf(Color.Yellow) }
+    var captionFontSizeSp by remember { mutableFloatStateOf(18f) } // Font size in sp (10sp to 42sp)
+    var captionSyncOffsetMs by remember { mutableLongStateOf(0L) } // Timing adjustment offset in ms (-2000ms to +2000ms)
     var isListening by remember { mutableStateOf(false) }
 
     // Text Interactive Transform Gestures State (Move & Pinch Zoom)
@@ -300,35 +302,50 @@ fun VideoEditorScreen(
         }
     }
 
-    // Caption mode display words logic synchronized to exact ExoPlayer position & duration
-    val words = remember(captionText) {
-        captionText.trim().split("\\s+".toRegex()).filter { it.isNotBlank() }
-    }
-    val currentDisplayedCaption = remember(captionText, currentPosMs, captionMode, durationMs) {
-        if (words.isEmpty()) ""
+    // Generate accurate timed CaptionSegments from text & video duration
+    val captionSegments = remember(captionText, captionMode, durationMs, captionSyncOffsetMs) {
+        val trimmed = captionText.trim()
+        if (trimmed.isEmpty()) emptyList()
         else {
-            val totalDuration = durationMs.coerceAtLeast(1000L)
-            when (captionMode) {
-                "word" -> {
-                    val stepMs = (totalDuration.toFloat() / words.size.toFloat()).coerceIn(200f, 800f)
-                    val index = (currentPosMs / stepMs.toLong()).toInt().coerceIn(0, words.size - 1)
-                    words.getOrElse(index) { words.last() }
+            val words = trimmed.split("\\s+".toRegex()).filter { it.isNotBlank() }
+            if (words.isEmpty()) emptyList()
+            else {
+                val totalMs = durationMs.coerceAtLeast(1000L)
+                val chunks = when (captionMode) {
+                    "word" -> words
+                    "phrase" -> words.chunked(3).map { it.joinToString(" ") }
+                    "sentence" -> words.chunked(5).map { it.joinToString(" ") }
+                    else -> listOf(trimmed)
                 }
-                "phrase" -> {
-                    val chunked = words.chunked(3).map { it.joinToString(" ") }
-                    val stepMs = (totalDuration.toFloat() / chunked.size.toFloat()).coerceIn(600f, 2500f)
-                    val index = (currentPosMs / stepMs.toLong()).toInt().coerceIn(0, chunked.size - 1)
-                    chunked.getOrElse(index) { chunked.last() }
+
+                if (chunks.size == 1) {
+                    val start = (0L + captionSyncOffsetMs).coerceAtLeast(0L)
+                    val end = (totalMs + captionSyncOffsetMs).coerceAtLeast(start + 500L)
+                    listOf(com.example.video.model.CaptionSegment("seg_0", chunks[0], start, end))
+                } else {
+                    val totalWords = words.size.coerceAtLeast(1)
+                    var currentStart = 0L
+
+                    chunks.mapIndexed { index, chunkText ->
+                        val chunkWordCount = chunkText.split("\\s+".toRegex()).size
+                        val proportion = chunkWordCount.toFloat() / totalWords.toFloat()
+                        val rawDuration = (totalMs * proportion).toLong()
+
+                        val speechDuration = (rawDuration * 0.82f).toLong().coerceAtLeast(250L)
+                        val start = (currentStart + captionSyncOffsetMs).coerceAtLeast(0L)
+                        val end = (start + speechDuration).coerceAtLeast(start + 150L)
+
+                        currentStart += rawDuration
+                        com.example.video.model.CaptionSegment("seg_$index", chunkText, start, end)
+                    }
                 }
-                "sentence" -> {
-                    val chunked = words.chunked(5).map { it.joinToString(" ") }
-                    val stepMs = (totalDuration.toFloat() / chunked.size.toFloat()).coerceIn(1200f, 5000f)
-                    val index = (currentPosMs / stepMs.toLong()).toInt().coerceIn(0, chunked.size - 1)
-                    chunked.getOrElse(index) { chunked.last() }
-                }
-                else -> captionText
             }
         }
+    }
+
+    // Determine exact displayed caption for current playhead position currentPosMs
+    val currentDisplayedCaption = remember(captionSegments, currentPosMs) {
+        captionSegments.firstOrNull { currentPosMs in it.startMs..it.endMs }?.text ?: ""
     }
 
     Scaffold(
@@ -883,60 +900,89 @@ fun VideoEditorScreen(
                                 }
                             }
 
-                            // Track 3: Text / Subtitle Track (CIRCLED IN RED IN SCREENSHOT!)
-                            Box(
-                                modifier = Modifier
-                                    .width(280.dp)
-                                    .height(32.dp)
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .background(if (captionText.isNotEmpty()) Color(0xFF004D54) else DarkSurface)
-                                    .border(
-                                        width = if (activeTool == "caption") 1.5.dp else 1.dp,
-                                        color = if (activeTool == "caption") CyanAccent else if (captionText.isNotEmpty()) Color(0xFF007A87) else DarkBorder,
-                                        shape = RoundedCornerShape(6.dp)
-                                    )
-                                    .clickable { activeTool = "caption" }
-                                    .padding(horizontal = 10.dp),
-                                contentAlignment = Alignment.CenterStart
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
+                            // Track 3: Text / Subtitle Track with Precision Timed Segments
+                            if (captionSegments.isEmpty()) {
+                                Box(
+                                    modifier = Modifier
+                                        .width(280.dp)
+                                        .height(32.dp)
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(DarkSurface)
+                                        .border(
+                                            width = if (activeTool == "caption") 1.5.dp else 1.dp,
+                                            color = if (activeTool == "caption") CyanAccent else DarkBorder,
+                                            shape = RoundedCornerShape(6.dp)
+                                        )
+                                        .clickable { activeTool = "caption" }
+                                        .padding(horizontal = 10.dp),
+                                    contentAlignment = Alignment.CenterStart
                                 ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        modifier = Modifier.weight(1f)
-                                    ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
                                         Icon(
                                             Icons.Default.Add,
                                             contentDescription = null,
-                                            tint = if (captionText.isNotEmpty()) Color.White else CyanAccent,
-                                            modifier = Modifier.size(14.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(4.dp))
-                                        val modeLabel = when(captionMode) {
-                                            "word" -> "[1 Kata]"
-                                            "phrase" -> "[Frasa]"
-                                            "sentence" -> "[Kalimat]"
-                                            else -> "[Semua]"
-                                        }
-                                        Text(
-                                            text = if (captionText.isNotEmpty()) "T $modeLabel: $currentDisplayedCaption" else "Tambahkan teks",
-                                            color = if (captionText.isNotEmpty()) Color.White else TextSecondary,
-                                            fontSize = 11.sp,
-                                            fontWeight = if (captionText.isNotEmpty()) FontWeight.Medium else FontWeight.Normal,
-                                            maxLines = 1
-                                        )
-                                    }
-
-                                    if (captionText.isNotEmpty()) {
-                                        Icon(
-                                            imageVector = Icons.Default.Edit,
-                                            contentDescription = "Edit Teks",
                                             tint = CyanAccent,
                                             modifier = Modifier.size(14.dp)
                                         )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text(
+                                            text = "Tambahkan teks",
+                                            color = TextSecondary,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Normal
+                                        )
+                                    }
+                                }
+                            } else {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    captionSegments.forEach { segment ->
+                                        val segDuration = (segment.endMs - segment.startMs).coerceAtLeast(300L)
+                                        val segWidthDp = (segDuration / 80).toInt().dp.coerceIn(70.dp, 280.dp)
+                                        val isActive = currentPosMs in segment.startMs..segment.endMs
+
+                                        Box(
+                                            modifier = Modifier
+                                                .width(segWidthDp)
+                                                .height(32.dp)
+                                                .clip(RoundedCornerShape(6.dp))
+                                                .background(if (isActive) CyanDark else Color(0xFF004D54))
+                                                .border(
+                                                    width = if (isActive) 2.dp else 1.dp,
+                                                    color = if (isActive) CyanAccent else Color(0xFF007A87),
+                                                    shape = RoundedCornerShape(6.dp)
+                                                )
+                                                .clickable {
+                                                    activeTool = "caption"
+                                                    exoPlayer.seekTo(segment.startMs)
+                                                }
+                                                .padding(horizontal = 8.dp),
+                                            contentAlignment = Alignment.CenterStart
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text(
+                                                    text = "T: ${segment.text}",
+                                                    color = Color.White,
+                                                    fontSize = 10.sp,
+                                                    maxLines = 1,
+                                                    fontWeight = if (isActive) FontWeight.Bold else FontWeight.Normal,
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                                if (isActive) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .size(6.dp)
+                                                            .background(CyanAccent, CircleShape)
+                                                    )
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -1025,6 +1071,47 @@ fun VideoEditorScreen(
                                         CaptionModeChip(label = "Per Frasa", isSelected = captionMode == "phrase", onClick = { captionMode = "phrase" })
                                         CaptionModeChip(label = "Per Kalimat", isSelected = captionMode == "sentence", onClick = { captionMode = "sentence" })
                                         CaptionModeChip(label = "Semua Teks", isSelected = captionMode == "full", onClick = { captionMode = "full" })
+                                    }
+
+                                    // Subtitle Timing Offset Control Row (Penyelarasan Waktu Subtitle Precision)
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .horizontalScroll(rememberScrollState()),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text("Atur Timing:", color = TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                        CaptionModeChip(
+                                            label = "⏪ -0.5s",
+                                            isSelected = false,
+                                            onClick = {
+                                                captionSyncOffsetMs -= 500L
+                                                Toast.makeText(context, "Subtitle dimajukan 0.5s", Toast.LENGTH_SHORT).show()
+                                            }
+                                        )
+                                        CaptionModeChip(
+                                            label = "⏩ +0.5s",
+                                            isSelected = false,
+                                            onClick = {
+                                                captionSyncOffsetMs += 500L
+                                                Toast.makeText(context, "Subtitle dimundurkan 0.5s", Toast.LENGTH_SHORT).show()
+                                            }
+                                        )
+                                        CaptionModeChip(
+                                            label = "🔄 Reset",
+                                            isSelected = captionSyncOffsetMs == 0L,
+                                            onClick = {
+                                                captionSyncOffsetMs = 0L
+                                                Toast.makeText(context, "Timing subtitle di-reset", Toast.LENGTH_SHORT).show()
+                                            }
+                                        )
+                                        Text(
+                                            text = "Offset: ${if (captionSyncOffsetMs >= 0) "+" else ""}${captionSyncOffsetMs / 1000f}s",
+                                            color = CyanAccent,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
                                     }
 
                                     // Color Picker Row for Subtitle Text
