@@ -117,13 +117,13 @@ fun VideoEditorScreen(
     var selectedClipId by remember { mutableStateOf("clip_1") }
     val timelineScrollState = rememberScrollState()
 
-    // Sync ExoPlayer playback position & duration
+    // Sync ExoPlayer playback position & duration smoothly (~30fps)
     LaunchedEffect(exoPlayer) {
         while (true) {
             currentPosMs = exoPlayer.currentPosition.coerceAtLeast(0L)
             if (exoPlayer.duration > 0) durationMs = exoPlayer.duration
             isPlaying = exoPlayer.isPlaying
-            delay(150)
+            delay(33)
         }
     }
 
@@ -300,28 +300,34 @@ fun VideoEditorScreen(
         }
     }
 
-    // Caption mode display words logic
+    // Caption mode display words logic synchronized to exact ExoPlayer position & duration
     val words = remember(captionText) {
         captionText.trim().split("\\s+".toRegex()).filter { it.isNotBlank() }
     }
-    val currentDisplayedCaption = remember(captionText, currentPosMs, captionMode, isPlaying) {
+    val currentDisplayedCaption = remember(captionText, currentPosMs, captionMode, durationMs) {
         if (words.isEmpty()) ""
-        else when (captionMode) {
-            "word" -> {
-                val index = if (isPlaying) ((currentPosMs / 400) % words.size).toInt() else 0
-                words.getOrElse(index) { words.first() }
+        else {
+            val totalDuration = durationMs.coerceAtLeast(1000L)
+            when (captionMode) {
+                "word" -> {
+                    val stepMs = (totalDuration.toFloat() / words.size.toFloat()).coerceIn(200f, 800f)
+                    val index = (currentPosMs / stepMs.toLong()).toInt().coerceIn(0, words.size - 1)
+                    words.getOrElse(index) { words.last() }
+                }
+                "phrase" -> {
+                    val chunked = words.chunked(3).map { it.joinToString(" ") }
+                    val stepMs = (totalDuration.toFloat() / chunked.size.toFloat()).coerceIn(600f, 2500f)
+                    val index = (currentPosMs / stepMs.toLong()).toInt().coerceIn(0, chunked.size - 1)
+                    chunked.getOrElse(index) { chunked.last() }
+                }
+                "sentence" -> {
+                    val chunked = words.chunked(5).map { it.joinToString(" ") }
+                    val stepMs = (totalDuration.toFloat() / chunked.size.toFloat()).coerceIn(1200f, 5000f)
+                    val index = (currentPosMs / stepMs.toLong()).toInt().coerceIn(0, chunked.size - 1)
+                    chunked.getOrElse(index) { chunked.last() }
+                }
+                else -> captionText
             }
-            "phrase" -> {
-                val chunked = words.chunked(3).map { it.joinToString(" ") }
-                val index = if (isPlaying) ((currentPosMs / 1200) % chunked.size).toInt() else 0
-                chunked.getOrElse(index) { chunked.first() }
-            }
-            "sentence" -> {
-                val chunked = words.chunked(5).map { it.joinToString(" ") }
-                val index = if (isPlaying) ((currentPosMs / 2000) % chunked.size).toInt() else 0
-                chunked.getOrElse(index) { chunked.first() }
-            }
-            else -> captionText
         }
     }
 
