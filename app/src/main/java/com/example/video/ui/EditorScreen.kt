@@ -155,37 +155,86 @@ fun VideoEditorScreen(
         }
     }
 
-    // Speech Recognizer setup
+    // Speech Recognizer setup with Continuous Auto-Listening & Smooth Append
     DisposableEffect(Unit) {
         speechRecognizer.setRecognitionListener(object : RecognitionListener {
             override fun onReadyForSpeech(params: Bundle?) { isListening = true }
             override fun onResults(results: Bundle?) {
                 val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                if (!matches.isNullOrEmpty()) captionText = matches[0]
-                isListening = false
+                if (!matches.isNullOrEmpty()) {
+                    val recognized = matches[0]
+                    if (recognized.isNotBlank()) {
+                        captionText = if (captionText.isEmpty()) recognized else "$captionText $recognized"
+                    }
+                }
+                if (isListening) {
+                    try {
+                        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "id-ID")
+                            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                        }
+                        speechRecognizer.startListening(intent)
+                    } catch (e: Exception) {
+                        isListening = false
+                    }
+                }
             }
             override fun onPartialResults(partialResults: Bundle?) {
                 val partial = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                if (!partial.isNullOrEmpty()) captionText = partial[0]
+                if (!partial.isNullOrEmpty()) {
+                    val partialText = partial[0]
+                    if (captionText.isEmpty() && partialText.isNotBlank()) {
+                        captionText = partialText
+                    }
+                }
             }
             override fun onError(error: Int) {
+                if (isListening && (error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT || error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_CLIENT)) {
+                    try {
+                        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "id-ID")
+                            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                        }
+                        speechRecognizer.startListening(intent)
+                        return
+                    } catch (e: Exception) {
+                        isListening = false
+                    }
+                }
                 isListening = false
                 val errorMsg = when (error) {
                     SpeechRecognizer.ERROR_AUDIO -> "Kesalahan audio mikrofon"
-                    SpeechRecognizer.ERROR_CLIENT -> "Kesalahan layanan pengenal suara"
+                    SpeechRecognizer.ERROR_CLIENT -> "Pengenal suara dihentikan"
                     SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Izin mikrofon diperlukan"
-                    SpeechRecognizer.ERROR_NETWORK -> "Kesalahan jaringan koneksi"
+                    SpeechRecognizer.ERROR_NETWORK -> "Koneksi jaringan terputus"
                     SpeechRecognizer.ERROR_NO_MATCH -> "Tidak ada suara terdeteksi"
-                    SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "Layanan pengenal suara sedang sibuk"
+                    SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "Layanan pengenal suara sibuk"
                     SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "Waktu rekam suara habis"
-                    else -> "Gagal memproses pengenalan suara"
+                    else -> "Rekam suara selesai"
                 }
-                Toast.makeText(context, errorMsg, Toast.LENGTH_SHORT).show()
+                if (error != SpeechRecognizer.ERROR_NO_MATCH && error != SpeechRecognizer.ERROR_SPEECH_TIMEOUT) {
+                    Toast.makeText(context, errorMsg, Toast.LENGTH_SHORT).show()
+                }
             }
             override fun onBeginningOfSpeech() {}
             override fun onRmsChanged(rmsdB: Float) {}
             override fun onBufferReceived(buffer: ByteArray?) {}
-            override fun onEndOfSpeech() {}
+            override fun onEndOfSpeech() {
+                if (isListening) {
+                    try {
+                        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "id-ID")
+                            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                        }
+                        speechRecognizer.startListening(intent)
+                    } catch (e: Exception) {
+                        isListening = false
+                    }
+                }
+            }
             override fun onEvent(eventType: Int, params: Bundle?) {}
         })
         onDispose {
@@ -972,35 +1021,6 @@ fun VideoEditorScreen(
                                         CaptionModeChip(label = "Semua Teks", isSelected = captionMode == "full", onClick = { captionMode = "full" })
                                     }
 
-                                    // Preset Captions Row
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .horizontalScroll(rememberScrollState()),
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Text("Preset:", color = TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                                        CaptionModeChip(
-                                            label = "⚡ Generate AI Subtitle",
-                                            isSelected = captionText == "CARA BPS MATIIN RAKYAT MISKIN!! JAHAT BANGET KELAKUAN MEREKA!!",
-                                            onClick = {
-                                                captionText = "CARA BPS MATIIN RAKYAT MISKIN!! JAHAT BANGET KELAKUAN MEREKA!!"
-                                                Toast.makeText(context, "Berhasil Hasilkan Subtitle AI", Toast.LENGTH_SHORT).show()
-                                            }
-                                        )
-                                        CaptionModeChip(
-                                            label = "PERINGATAN PENTING !!",
-                                            isSelected = captionText == "PERINGATAN PENTING !! KETIDAKADILAN HARUS DIHENTIKAN",
-                                            onClick = { captionText = "PERINGATAN PENTING !! KETIDAKADILAN HARUS DIHENTIKAN" }
-                                        )
-                                        CaptionModeChip(
-                                            label = "EDISI VLOG KULINER",
-                                            isSelected = captionText == "VLOG KULINER HITS SANGAT LEZAT DAN MANTAP",
-                                            onClick = { captionText = "VLOG KULINER HITS SANGAT LEZAT DAN MANTAP" }
-                                        )
-                                    }
-
                                     // Color Picker Row for Subtitle Text
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
@@ -1046,10 +1066,9 @@ fun VideoEditorScreen(
                                                     val isRecognitionAvailable = SpeechRecognizer.isRecognitionAvailable(context)
 
                                                     if (!hasAudioPermission) {
-                                                        Toast.makeText(context, "Izin Mikrofon belum diberikan. Silakan izinkan mikrofon di HP Anda.", Toast.LENGTH_LONG).show()
+                                                        Toast.makeText(context, "Izin Mikrofon belum diberikan. Silakan izinkan di Pengaturan.", Toast.LENGTH_LONG).show()
                                                     } else if (!isRecognitionAvailable) {
-                                                        Toast.makeText(context, "Pengenal Suara Google tidak tersedia. Menggunakan AI Caption...", Toast.LENGTH_SHORT).show()
-                                                        captionText = "CARA BPS MATIIN RAKYAT MISKIN!!"
+                                                        Toast.makeText(context, "Pengenal Suara tidak tersedia di perangkat ini. Silakan ketik teks manual.", Toast.LENGTH_SHORT).show()
                                                     } else {
                                                         try {
                                                             val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
@@ -1059,11 +1078,10 @@ fun VideoEditorScreen(
                                                             }
                                                             isListening = true
                                                             speechRecognizer.startListening(intent)
-                                                            Toast.makeText(context, "Mulai mendengarkan suara Anda...", Toast.LENGTH_SHORT).show()
+                                                            Toast.makeText(context, "Mulai merekam suara... Bicara sekarang!", Toast.LENGTH_SHORT).show()
                                                         } catch (e: Exception) {
                                                             isListening = false
-                                                            captionText = "CARA BPS MATIIN RAKYAT MISKIN!!"
-                                                            Toast.makeText(context, "Gagal memulai rekam suara, menggunakan teks preset", Toast.LENGTH_SHORT).show()
+                                                            Toast.makeText(context, "Gagal memulai rekam suara. Silakan ketik teks manual.", Toast.LENGTH_SHORT).show()
                                                         }
                                                     }
                                                 } else {
