@@ -28,6 +28,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Redo
 import androidx.compose.material.icons.automirrored.filled.Undo
+import androidx.compose.material.icons.automirrored.filled.VolumeOff
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -81,9 +83,11 @@ fun VideoEditorScreen(
 
     var blurRadius by remember { mutableFloatStateOf(0f) }
     var audioFileName by remember { mutableStateOf<String?>(null) }
+    var isMuted by remember { mutableStateOf(false) }
 
-    var captionText by remember { mutableStateOf("CARA BPS MATIIN RAKYAT MISKIN!!") }
+    var captionText by remember { mutableStateOf("") }
     var captionMode by remember { mutableStateOf("phrase") } // "word", "phrase", "sentence", "full"
+    var captionTextColor by remember { mutableStateOf(Color.Yellow) }
     var isListening by remember { mutableStateOf(false) }
 
     // Text Interactive Transform Gestures State (Move & Pinch Zoom)
@@ -483,7 +487,7 @@ fun VideoEditorScreen(
 
                                         Text(
                                             text = currentDisplayedCaption.uppercase(),
-                                            color = Color.Yellow,
+                                            color = captionTextColor,
                                             fontSize = if (captionMode == "word") 22.sp else 16.sp,
                                             fontWeight = FontWeight.ExtraBold,
                                             letterSpacing = 1.sp
@@ -592,149 +596,306 @@ fun VideoEditorScreen(
                     }
                 }
 
-                // --- 3. MULTI-TRACK TIMELINE ENGINE matching Screenshot 2 ---
-                Box(
+                // --- 3. MULTI-TRACK TIMELINE ENGINE matching Screenshot 1 & 2 ---
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(180.dp)
                         .background(DarkBg)
-                        .padding(vertical = 8.dp)
                 ) {
+                    // 3A. Fixed Left Header Column (Mute, Cover, Audio icon 'd', Text icon 'T' - CIRCLED IN RED IN SCREENSHOT!)
                     Column(
                         modifier = Modifier
-                            .fillMaxSize()
-                            .horizontalScroll(timelineScrollState)
-                            .padding(horizontal = 160.dp), // Keeps playhead in middle
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                            .width(64.dp)
+                            .fillMaxHeight()
+                            .background(DarkSurface)
+                            .padding(vertical = 8.dp, horizontal = 4.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        // Track 1: Main Video Track
+                        // Header Row 1: Mute Sound Button & Cover Box ("New")
                         Row(
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            modifier = Modifier.height(46.dp)
                         ) {
-                            videoClips.forEachIndexed { index, clip ->
-                                val isSelected = selectedClipId == clip.id
-                                val clipDuration = (clip.endMs - clip.startMs).coerceAtLeast(500L)
-                                val clipWidthDp = (clipDuration / 80).toInt().dp.coerceIn(90.dp, 350.dp)
-
-                                Box(
-                                    modifier = Modifier
-                                        .width(clipWidthDp)
-                                        .height(46.dp)
-                                        .clip(RoundedCornerShape(6.dp))
-                                        .background(if (isSelected) Color(0xFF003840) else DarkTrack)
-                                        .border(
-                                            width = if (isSelected) 2.dp else 1.dp,
-                                            color = if (isSelected) CyanAccent else DarkBorder,
-                                            shape = RoundedCornerShape(6.dp)
-                                        )
-                                        .clickable {
-                                            selectedClipId = clip.id
-                                            exoPlayer.seekTo(clip.startMs)
-                                        }
-                                        .padding(horizontal = 8.dp),
-                                    contentAlignment = Alignment.CenterStart
-                                ) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Column {
-                                            Text(
-                                                text = clip.name,
-                                                color = TextPrimary,
-                                                fontSize = 11.sp,
-                                                fontWeight = FontWeight.Bold
-                                            )
-                                            Text(
-                                                text = "${formatTime(clip.startMs)} - ${formatTime(clip.endMs)}",
-                                                color = TextSecondary,
-                                                fontSize = 9.sp
-                                            )
-                                        }
-                                        Icon(
-                                            imageVector = Icons.Default.ContentCut,
-                                            contentDescription = null,
-                                            tint = if (isSelected) CyanAccent else TextSecondary,
-                                            modifier = Modifier.size(14.dp)
-                                        )
-                                    }
-                                }
-
-                                if (index < videoClips.size - 1) {
-                                    Box(
-                                        modifier = Modifier
-                                            .width(2.dp)
-                                            .height(30.dp)
-                                            .background(CyanAccent)
-                                    )
-                                }
-                            }
-
-                            // "+" Button to add clips from gallery (matching Screenshot 2!)
+                            // Mute Sound Icon Button
                             Box(
                                 modifier = Modifier
-                                    .size(36.dp)
-                                    .background(CyanAccent, RoundedCornerShape(8.dp))
-                                    .clickable { onAddClipFromGalleryClick() },
+                                    .size(26.dp)
+                                    .clip(CircleShape)
+                                    .background(if (isMuted) Color(0xFF33333E) else DarkTrack)
+                                    .clickable {
+                                        isMuted = !isMuted
+                                        exoPlayer.volume = if (isMuted) 0f else 1f
+                                        Toast.makeText(context, if (isMuted) "Suara Diheningkan" else "Suara Diaktifkan", Toast.LENGTH_SHORT).show()
+                                    },
                                 contentAlignment = Alignment.Center
                             ) {
-                                Icon(Icons.Default.Add, contentDescription = "Tambah Klip", tint = Color.Black, modifier = Modifier.size(20.dp))
+                                Icon(
+                                    imageVector = if (isMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
+                                    contentDescription = "Mute",
+                                    tint = if (isMuted) TextSecondary else TextPrimary,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
+
+                            // Cover Box Thumbnail ("New")
+                            Box(
+                                modifier = Modifier
+                                    .size(28.dp)
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(Color(0xFF003840))
+                                    .border(1.dp, CyanAccent, RoundedCornerShape(4.dp))
+                                    .clickable { Toast.makeText(context, "Sampul Video", Toast.LENGTH_SHORT).show() },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Text("New", color = Color.White, fontSize = 7.sp, fontWeight = FontWeight.Bold)
+                                    Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = CyanAccent, modifier = Modifier.size(10.dp))
+                                }
                             }
                         }
 
-                        // Track 2: Audio Track
+                        // Header Row 2: Audio Track Left Icon Button ('d')
                         Box(
                             modifier = Modifier
-                                .width(260.dp)
-                                .height(32.dp)
-                                .background(if (audioFileName != null) CyanDark else DarkSurface, RoundedCornerShape(6.dp))
-                                .clickable { audioPicker.launch("audio/*") }
-                                .padding(horizontal = 10.dp),
-                            contentAlignment = Alignment.CenterStart
+                                .size(32.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(if (activeTool == "audio" || audioFileName != null) CyanDark else DarkTrack)
+                                .clickable {
+                                    activeTool = "audio"
+                                    audioPicker.launch("audio/*")
+                                },
+                            contentAlignment = Alignment.Center
                         ) {
-                            Text(
-                                text = audioFileName ?: "+ Tambahkan audio",
-                                color = if (audioFileName != null) Color.White else TextSecondary,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Medium
+                            Icon(
+                                imageVector = Icons.Default.MusicNote,
+                                contentDescription = "Audio Icon",
+                                tint = if (audioFileName != null) Color.White else TextSecondary,
+                                modifier = Modifier.size(16.dp)
                             )
                         }
 
-                        // Track 3: Text / Subtitle Track
+                        // Header Row 3: Text Track Left Icon Button ('T' - CIRCLED IN RED IN SCREENSHOT!)
                         Box(
                             modifier = Modifier
-                                .width(260.dp)
-                                .height(32.dp)
-                                .background(if (captionText.isNotEmpty()) Color(0xFF004D54) else DarkSurface, RoundedCornerShape(6.dp))
-                                .clickable { activeTool = "caption" }
-                                .padding(horizontal = 10.dp),
-                            contentAlignment = Alignment.CenterStart
+                                .size(32.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(if (activeTool == "caption" || captionText.isNotEmpty()) Color(0xFF004D54) else DarkTrack)
+                                .border(
+                                    width = if (activeTool == "caption") 1.5.dp else 0.dp,
+                                    color = CyanAccent,
+                                    shape = RoundedCornerShape(6.dp)
+                                )
+                                .clickable {
+                                    activeTool = if (activeTool == "caption") "none" else "caption"
+                                },
+                            contentAlignment = Alignment.Center
                         ) {
-                            val modeLabel = when(captionMode) {
-                                "word" -> "[1 Kata]"
-                                "phrase" -> "[Frasa]"
-                                "sentence" -> "[Kalimat]"
-                                else -> "[Semua]"
-                            }
                             Text(
-                                text = if (captionText.isNotEmpty()) "T $modeLabel: $currentDisplayedCaption" else "+ Tambahkan teks",
-                                color = if (captionText.isNotEmpty()) Color.White else TextSecondary,
-                                fontSize = 11.sp,
-                                maxLines = 1
+                                text = "T",
+                                color = if (captionText.isNotEmpty() || activeTool == "caption") CyanAccent else TextSecondary,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Bold
                             )
                         }
                     }
 
-                    // Vertical White Playhead Line at Center
                     Box(
                         modifier = Modifier
-                            .align(Alignment.Center)
-                            .width(2.dp)
+                            .width(1.dp)
                             .fillMaxHeight()
-                            .background(Color.White)
+                            .background(DarkBorder)
                     )
+
+                    // 3B. Scrollable Timeline Engine + Center Playhead Line
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .background(DarkBg)
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .horizontalScroll(timelineScrollState)
+                                .padding(horizontal = 140.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            // Track 1: Main Video Track Clips
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                videoClips.forEachIndexed { index, clip ->
+                                    val isSelected = selectedClipId == clip.id
+                                    val clipDuration = (clip.endMs - clip.startMs).coerceAtLeast(500L)
+                                    val clipWidthDp = (clipDuration / 80).toInt().dp.coerceIn(90.dp, 350.dp)
+
+                                    Box(
+                                        modifier = Modifier
+                                            .width(clipWidthDp)
+                                            .height(46.dp)
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .background(if (isSelected) Color(0xFF003840) else DarkTrack)
+                                            .border(
+                                                width = if (isSelected) 2.dp else 1.dp,
+                                                color = if (isSelected) CyanAccent else DarkBorder,
+                                                shape = RoundedCornerShape(6.dp)
+                                            )
+                                            .clickable {
+                                                selectedClipId = clip.id
+                                                exoPlayer.seekTo(clip.startMs)
+                                            }
+                                            .padding(horizontal = 8.dp),
+                                        contentAlignment = Alignment.CenterStart
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Column {
+                                                Text(
+                                                    text = clip.name,
+                                                    color = TextPrimary,
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                                Text(
+                                                    text = "${formatTime(clip.startMs)} - ${formatTime(clip.endMs)}",
+                                                    color = TextSecondary,
+                                                    fontSize = 9.sp
+                                                )
+                                            }
+                                            Icon(
+                                                imageVector = Icons.Default.ContentCut,
+                                                contentDescription = null,
+                                                tint = if (isSelected) CyanAccent else TextSecondary,
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                        }
+                                    }
+
+                                    if (index < videoClips.size - 1) {
+                                        Box(
+                                            modifier = Modifier
+                                                .width(2.dp)
+                                                .height(30.dp)
+                                                .background(CyanAccent)
+                                        )
+                                    }
+                                }
+
+                                // "+" Button to add clips from gallery
+                                Box(
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .background(CyanAccent, RoundedCornerShape(8.dp))
+                                        .clickable { onAddClipFromGalleryClick() },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(Icons.Default.Add, contentDescription = "Tambah Klip", tint = Color.Black, modifier = Modifier.size(20.dp))
+                                }
+                            }
+
+                            // Track 2: Audio Track
+                            Box(
+                                modifier = Modifier
+                                    .width(280.dp)
+                                    .height(32.dp)
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(if (audioFileName != null) CyanDark else DarkSurface)
+                                    .clickable { audioPicker.launch("audio/*") }
+                                    .padding(horizontal = 10.dp),
+                                contentAlignment = Alignment.CenterStart
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(
+                                        Icons.Default.Add,
+                                        contentDescription = null,
+                                        tint = if (audioFileName != null) Color.White else CyanAccent,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(
+                                        text = audioFileName ?: "Tambahkan audio",
+                                        color = if (audioFileName != null) Color.White else TextSecondary,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                }
+                            }
+
+                            // Track 3: Text / Subtitle Track (CIRCLED IN RED IN SCREENSHOT!)
+                            Box(
+                                modifier = Modifier
+                                    .width(280.dp)
+                                    .height(32.dp)
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(if (captionText.isNotEmpty()) Color(0xFF004D54) else DarkSurface)
+                                    .border(
+                                        width = if (activeTool == "caption") 1.5.dp else 1.dp,
+                                        color = if (activeTool == "caption") CyanAccent else if (captionText.isNotEmpty()) Color(0xFF007A87) else DarkBorder,
+                                        shape = RoundedCornerShape(6.dp)
+                                    )
+                                    .clickable { activeTool = "caption" }
+                                    .padding(horizontal = 10.dp),
+                                contentAlignment = Alignment.CenterStart
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Icon(
+                                            Icons.Default.Add,
+                                            contentDescription = null,
+                                            tint = if (captionText.isNotEmpty()) Color.White else CyanAccent,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        val modeLabel = when(captionMode) {
+                                            "word" -> "[1 Kata]"
+                                            "phrase" -> "[Frasa]"
+                                            "sentence" -> "[Kalimat]"
+                                            else -> "[Semua]"
+                                        }
+                                        Text(
+                                            text = if (captionText.isNotEmpty()) "T $modeLabel: $currentDisplayedCaption" else "Tambahkan teks",
+                                            color = if (captionText.isNotEmpty()) Color.White else TextSecondary,
+                                            fontSize = 11.sp,
+                                            fontWeight = if (captionText.isNotEmpty()) FontWeight.Medium else FontWeight.Normal,
+                                            maxLines = 1
+                                        )
+                                    }
+
+                                    if (captionText.isNotEmpty()) {
+                                        Icon(
+                                            imageVector = Icons.Default.Edit,
+                                            contentDescription = "Edit Teks",
+                                            tint = CyanAccent,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        // Vertical White Playhead Line at Center
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.Center)
+                                .width(2.dp)
+                                .fillMaxHeight()
+                                .background(Color.White)
+                        )
+                    }
                 }
 
                 // --- 4. SUB-PANEL CONTROLS (Active when clicking a tool button) ---
@@ -822,7 +983,7 @@ fun VideoEditorScreen(
                                         Text("Preset:", color = TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                                         CaptionModeChip(
                                             label = "⚡ Generate AI Subtitle",
-                                            isSelected = true,
+                                            isSelected = captionText == "CARA BPS MATIIN RAKYAT MISKIN!! JAHAT BANGET KELAKUAN MEREKA!!",
                                             onClick = {
                                                 captionText = "CARA BPS MATIIN RAKYAT MISKIN!! JAHAT BANGET KELAKUAN MEREKA!!"
                                                 Toast.makeText(context, "Berhasil Hasilkan Subtitle AI", Toast.LENGTH_SHORT).show()
@@ -830,14 +991,47 @@ fun VideoEditorScreen(
                                         )
                                         CaptionModeChip(
                                             label = "PERINGATAN PENTING !!",
-                                            isSelected = false,
+                                            isSelected = captionText == "PERINGATAN PENTING !! KETIDAKADILAN HARUS DIHENTIKAN",
                                             onClick = { captionText = "PERINGATAN PENTING !! KETIDAKADILAN HARUS DIHENTIKAN" }
                                         )
                                         CaptionModeChip(
                                             label = "EDISI VLOG KULINER",
-                                            isSelected = false,
+                                            isSelected = captionText == "VLOG KULINER HITS SANGAT LEZAT DAN MANTAP",
                                             onClick = { captionText = "VLOG KULINER HITS SANGAT LEZAT DAN MANTAP" }
                                         )
+                                    }
+
+                                    // Color Picker Row for Subtitle Text
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text("Warna Teks:", color = TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                        val colorOptions = listOf(
+                                            Color.Yellow to "Kuning",
+                                            Color.White to "Putih",
+                                            Color.Cyan to "Sian",
+                                            Color.Red to "Merah",
+                                            Color.Green to "Hijau"
+                                        )
+                                        colorOptions.forEach { (color, label) ->
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(24.dp)
+                                                    .clip(CircleShape)
+                                                    .background(color)
+                                                    .border(
+                                                        width = if (captionTextColor == color) 2.dp else 1.dp,
+                                                        color = if (captionTextColor == color) Color.White else Color.Gray,
+                                                        shape = CircleShape
+                                                    )
+                                                    .clickable {
+                                                        captionTextColor = color
+                                                        Toast.makeText(context, "Warna teks: $label", Toast.LENGTH_SHORT).show()
+                                                    }
+                                            )
+                                        }
                                     }
 
                                     Row(
@@ -885,7 +1079,7 @@ fun VideoEditorScreen(
                                         OutlinedTextField(
                                             value = captionText,
                                             onValueChange = { captionText = it },
-                                            placeholder = { Text("Edit teks...", color = TextSecondary, fontSize = 12.sp) },
+                                            placeholder = { Text("+ Tambahkan teks...", color = TextSecondary, fontSize = 12.sp) },
                                             colors = OutlinedTextFieldDefaults.colors(
                                                 focusedTextColor = TextPrimary,
                                                 unfocusedTextColor = TextPrimary,
